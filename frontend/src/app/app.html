@@ -1,0 +1,769 @@
+<header>
+  <h1 (click)="go('home')" style="cursor:pointer">Music Composer</h1>
+  <nav aria-label="Pasos">
+    <button [class.active]="tab() === 'home'" (click)="go('home')">Inicio</button>
+    <button [class.active]="tab() === 'library'" (click)="go('library')"><span class="step">1</span>Referencias</button>
+    <button [class.active]="tab() === 'generate'" (click)="go('generate')"><span class="step">2</span>Ideas</button>
+    <button [class.active]="tab() === 'solos'" (click)="go('solos')"><span class="step">3</span>Solos</button>
+    <button [class.active]="tab() === 'arranger'" (click)="go('arranger')"><span class="step">4</span>Armar canción</button>
+    <button class="help" [class.active]="tab() === 'theory'" (click)="go('theory')">Teoría</button>
+  </nav>
+</header>
+
+@if (error()) { <div class="error" role="alert" (click)="error.set('')">{{ error() }} <small>(clic para cerrar)</small></div> }
+@if (busy()) { <div class="busy" role="status">Procesando...</div> }
+@if (savedMsg()) {
+  <div class="ok" role="status">{{ savedMsg() }}
+    <button (click)="go('arranger')">Ir a armar la canción</button>
+    <button (click)="savedMsg.set('')">Seguir aquí</button>
+  </div>
+}
+
+<ng-template #accomp let-which="which" let-r="r">
+  <section class="accomp" aria-label="Completar la idea">
+    <h4>Completar esta idea (opcional)</h4>
+    <p class="muted">Suma instrumentos de a uno. Cada botón agrega una pista nueva (o reemplaza la anterior del mismo tipo), y después puedes escuchar todo junto.</p>
+    <div class="cols two">
+      <div>
+        <h5>1. Batería y bajo</h5>
+        <label>Estilo de batería
+          <select [(ngModel)]="drumPattern">
+            @for (o of acc().drums | keyvalue: keepOrder; track o.key) { <option [value]="o.key">{{ o.value }}</option> }
+          </select>
+        </label>
+        <label><input type="checkbox" [(ngModel)]="fills" /> Rellenos cada 4 compases</label>
+        <label><input type="checkbox" [(ngModel)]="withBass" /> Agregar bajo</label>
+        @if (withBass) {
+          <label>Estilo de bajo
+            <select [(ngModel)]="bassStyle">
+              @for (o of acc().bass | keyvalue: keepOrder; track o.key) { <option [value]="o.key">{{ o.value }}</option> }
+            </select>
+          </label>
+        }
+        <button class="primary" [disabled]="busy()" (click)="addRhythm(which)">Agregar batería{{ withBass ? ' y bajo' : '' }}</button>
+      </div>
+      <div>
+        <h5>2. Melodía vocal</h5>
+        <label>Estilo de canto
+          <select [(ngModel)]="voiceStyle">
+            @for (o of acc().voice_styles | keyvalue: keepOrder; track o.key) { <option [value]="o.key">{{ o.value }}</option> }
+          </select>
+        </label>
+        <label>Registro de la voz
+          <select [(ngModel)]="voiceRegister">
+            @for (o of acc().registers | keyvalue: keepOrder; track o.key) { <option [value]="o.key">{{ o.value }}</option> }
+          </select>
+        </label>
+        <p class="muted">Sigue los acordes de la guitarra, en frases de pregunta y respuesta con espacios para respirar. En una canción completa canta solo en versos, pre-estribillos y estribillos (el estribillo, más agudo).</p>
+        <button class="primary" [disabled]="busy()" (click)="addVocal(which)">Agregar melodía vocal</button>
+      </div>
+    </div>
+    @if (r.tracks?.length) {
+      <p class="chips">Pistas:
+        @for (t of r.tracks; track $index; let k = $index) {
+          <span>{{ t.name || 'Pista ' + (k + 1) }}
+            @if (k > 0) { <button class="x" (click)="removeTrack(which, k)" [title]="'Quitar ' + (t.name || 'pista')">x</button> }
+          </span>
+        }
+      </p>
+    }
+    @if (r.vocal; as v) {
+      <h4>Melodía vocal: {{ v.style }} · {{ v.register }} · sobre {{ v.key }}</h4>
+      <h5>{{ v.score.label }}: {{ v.score.score }}/100</h5>
+      @for (d of v.score.details; track d.name) {
+        <div class="bar" [title]="d.hint"><span>{{ d.name }} {{ d.score }}/{{ d.max }}</span><i [style.width.%]="d.score / d.max * 100"></i></div>
+      }
+      <h5>Frases (una sílaba por nota, para escribir la letra)</h5>
+      @for (p of v.phrases; track p.from) {
+        <p><b>{{ p.section ? p.section + ' · ' : '' }}Comp. {{ p.from }}–{{ p.to }} · {{ p.role }}</b> · {{ p.syllables }} sílabas{{ p.range ? ' · ' + p.range : '' }}<br />
+          <span class="muted">{{ p.why }}</span></p>
+      }
+      <details>
+        <summary>Notas por compás (nota y duración en negras)</summary>
+        @for (n of v.notes; track $index) { <code class="labels">{{ $index + 1 }}: {{ n }}</code> }
+      </details>
+    }
+  </section>
+</ng-template>
+
+<ng-template #actions let-r="r" let-listen="listen">
+  <section class="ready" aria-label="Qué hacer con la idea">
+    <p class="ready-title">Idea lista. ¿Qué quieres hacer ahora?</p>
+    <div class="acts">
+      <div class="act">
+        <h5>Escuchar</h5>
+        <p class="muted">Reproduce la idea con todas sus pistas.</p>
+        <button class="primary" (click)="togglePlay(r)">{{ playing() ? 'Detener' : listen }}</button>
+      </div>
+      <div class="act">
+        <h5>Guardar en mis ideas</h5>
+        @if (savedRef() === r) {
+          <p class="saved">Guardada. Ya está disponible en "Armar canción".</p>
+          <button class="primary" (click)="go('arranger')">Ir a armar la canción</button>
+        } @else {
+          <p class="muted">Para combinarla con otras en una canción (paso 4). Ponle un nombre.</p>
+          <input type="text" [(ngModel)]="ideaName" placeholder="Nombre de la idea" maxlength="80" (keyup.enter)="saveIdea(r)" />
+          <button class="primary" [disabled]="!ideaName.trim()" (click)="saveIdea(r)">Guardar</button>
+        }
+      </div>
+      <div class="act">
+        <h5>Descargar archivo</h5>
+        <p class="muted">Para abrirla en Guitar Pro o en tu programa de música.</p>
+        <button (click)="exportGp(r)">.gp5 (Guitar Pro)</button>
+        <button (click)="exportMidi(r)">.mid (MIDI)</button>
+      </div>
+    </div>
+  </section>
+</ng-template>
+
+@if (tab() === 'home') {
+  <main class="home">
+    <div class="card">
+      <h2>Del archivo a la canción en 4 pasos</h2>
+      <p class="muted">Empieza por el paso 1. Cada paso se puede repetir las veces que quieras; lo que guardes queda disponible para armar la canción.</p>
+    </div>
+    <ol class="steps">
+      <li class="card" [class.done]="songs().length">
+        <h3><span class="step">1</span>Cargar referencias</h3>
+        <p>Sube un archivo Guitar Pro (.gp3/.gp4/.gp5) y mira su escala, armonía, riffs y recursos.</p>
+        <p class="status">{{ songs().length ? songs().length + ' canción(es) cargada(s)' : 'Todavía no hay canciones' }}</p>
+        <button class="primary" (click)="go('library')">{{ songs().length ? 'Ver biblioteca' : 'Subir una canción' }}</button>
+      </li>
+      <li class="card" [class.done]="ideas().length">
+        <h3><span class="step">2</span>Crear ideas</h3>
+        <p>Genera riffs, acordes o canciones completas, puntuados por estilo. Después sumales batería, bajo y melodía vocal, y guarda las que te gusten.</p>
+        <p class="status">{{ ideas().length ? ideas().length + ' idea(s) guardada(s)' : 'Todavía no guardaste ideas' }}</p>
+        <button class="primary" (click)="go('generate')">Ir a Ideas</button>
+      </li>
+      <li class="card">
+        <h3><span class="step">3</span>Solos (opcional)</h3>
+        <p>Elige una base de tus canciones y crea un solo variado, explicado por escala y tocable.</p>
+        <p class="status">Necesita al menos una canción cargada</p>
+        <button class="primary" [disabled]="!songs().length" (click)="go('solos')">Ir a Solos</button>
+      </li>
+      <li class="card" [class.done]="parts().length">
+        <h3><span class="step">4</span>Armar y descargar</h3>
+        <p>Ordena tus ideas en secciones (verso, estribillo...), escucha la canción y descárgala en .gp5 o .mid.</p>
+        <p class="status">{{ parts().length ? parts().length + ' parte(s) en la canción' : 'Canción vacía' }}</p>
+        <button class="primary" [disabled]="!ideas().length" (click)="go('arranger')">Ir a Armar</button>
+      </li>
+    </ol>
+    <p class="muted">¿Dudas de teoría? La pestaña <a href="#" (click)="$event.preventDefault(); go('theory')">Teoría</a> explica escalas, modos y técnicas.</p>
+  </main>
+}
+
+@if (tab() === 'library') {
+  <main class="grid">
+    <aside class="card">
+      <label class="upload">
+        + Subir Guitar Pro (.gp3/.gp4/.gp5)
+        <input type="file" accept=".gp3,.gp4,.gp5" (change)="upload($event)" hidden />
+      </label>
+      <ul class="list">
+        @for (s of songs(); track s.id) {
+          <li [class.sel]="selected()?.id === s.id">
+            <span (click)="open(s)">{{ s.artist || 'Sin artista' }} - {{ s.title || s.filename }}</span>
+            <button class="x" (click)="remove(s)" title="Eliminar">x</button>
+          </li>
+        } @empty { <li class="muted">Sin canciones todavía</li> }
+      </ul>
+    </aside>
+
+    <section>
+      @if (selected(); as a) {
+        <div class="card">
+          <h2>{{ a.artist }} - {{ a.title || a.filename }}</h2>
+          <p class="muted">Tempo {{ a.tempo }} BPM · Compás {{ a.time_signatures.join(', ') }}</p>
+          <p class="next">Siguiente:
+            <button (click)="useAsReference(a.id)">Crear ideas con esta canción</button>
+            <button (click)="useAsBase(a.id)">Crear un solo sobre esta base</button>
+          </p>
+        </div>
+        @for (t of a.tracks; track t.name; let ti = $index) {
+          <div class="card">
+            <h3>{{ t.name }}</h3>
+            <p><b>Tonalidad:</b> {{ t.key.root_name }} {{ t.key.scale }} (ajuste {{ pct(t.key.coverage) }}%)
+              · <b>Silencios:</b> {{ pct(t.rest_ratio) }}%</p>
+            <p><b>Estructura:</b> {{ t.structure.measures }} compases, {{ t.structure.unique_measures }} únicos
+              ({{ pct(t.structure.repetition_ratio) }}% repetición)</p>
+            <h4>Ingeniería inversa</h4>
+            <p>{{ t.reverse.summary }}</p>
+            <p class="muted">Otras lecturas posibles:
+              @for (m of t.reverse.alternatives; track m.scale + m.root_name) { <span>{{ m.root_name }} {{ m.label }} ({{ pct(m.coverage) }}%) </span> }
+              · <a href="#" (click)="$event.preventDefault(); exploreMode(t.reverse.mode.root_name, t.reverse.mode.scale)">ver esta escala en Teoría</a></p>
+            <div class="cols">
+              <div>
+                <h4>Grados usados (% del material)</h4>
+                @for (d of degreeEntries(t); track d[0]) {
+                  <div class="bar"><span>{{ d[0] }}</span><i [style.width.%]="d[1] * 100 / 0.4"></i></div>
+                }
+                <p class="muted">{{ pct(t.reverse.degrees.outside_scale) }}% fuera de la escala (cromatismos / notas de paso).</p>
+              </div>
+              <div>
+                <h4>Armonía (grados del bajo)</h4>
+                @if (t.reverse.harmony.loop; as l) { <p><b>Ciclo:</b> {{ l.chords }} (×{{ l.times }})</p> }
+                @if (t.reverse.harmony.progression) { <code class="labels">{{ t.reverse.harmony.progression }}</code> }
+                <p class="chips">@for (mv of t.reverse.harmony.moves; track mv[0]) { <span>{{ mv[0] }} ×{{ mv[1] }}</span> }</p>
+              </div>
+              <div>
+                <h4>Recursos detectados</h4>
+                @for (r of t.reverse.resources; track r.id) {
+                  <p><b>{{ r.name }}</b> <span class="muted">{{ r.evidence }}</span>
+                    <a href="#" (click)="$event.preventDefault(); openTheory(r.lesson)">aprender</a></p>
+                } @empty { <p class="muted">Sin recursos destacados</p> }
+              </div>
+            </div>
+            <h4>Mapa de compases</h4>
+            <div class="strip">
+              @for (r of t.structure.bar_riffs; track $index) {
+                <i class="cell" [style.background]="color(r)" [class.dim]="dim(ti, r)" [title]="cellTitle(t, r, $index)"></i>
+              }
+            </div>
+            <p class="chips legend">
+              @for (rf of t.structure.riffs; track rf.name; let k = $index) {
+                <span class="riff" [class.on]="selRiff(ti, t) === rf" [style.border-color]="color(k)" (click)="pick(ti, k)">
+                  <u [style.background]="color(k)"></u>{{ rf.name }} · {{ rf.bars }} comp. ×{{ rf.times }}
+                </span>
+              }
+              <span><u [style.background]="color(-1)"></u>sin repetir</span>
+              <span><u [style.background]="color(-2)"></u>silencio</span>
+            </p>
+            @if (selRiff(ti, t); as rf) {
+              <pre class="tab">{{ rf.tab }}</pre>
+              <p class="muted">{{ rf.name }}: {{ rf.bars }} compás(es), se repite {{ rf.times }} veces. Primera vez en el compás {{ rf.first_bar }}.</p>
+            } @else { <p class="muted">Toca un riff de la lista para ver su tab y resaltarlo en el mapa.</p> }
+            <h4>Orden de la canción</h4>
+            <code class="labels">{{ t.structure.outline }}</code>
+            @if (t.structure.sections.length > 1) {
+              <p class="chips">
+                @for (s of t.structure.sections; track s.start) { <span>{{ s.name }} ({{ s.length }})</span> }
+              </p>
+            }
+            <div class="cols">
+              <div>
+                <h4>Ritmo</h4>
+                @for (r of t.rhythm | keyvalue; track r.key) {
+                  <div class="bar"><span>{{ r.key }}</span><i [style.width.%]="r.value / maxOf(t.rhythm) * 100"></i></div>
+                }
+              </div>
+              <div>
+                <h4>Acordes</h4>
+                @for (r of t.chords | keyvalue; track r.key) {
+                  <div class="bar"><span>{{ r.key }}</span><i [style.width.%]="r.value / maxOf(t.chords) * 100"></i></div>
+                } @empty { <p class="muted">Sin acordes</p> }
+              </div>
+              <div>
+                <h4>Técnicas (% de notas)</h4>
+                @for (r of t.techniques | keyvalue; track r.key) {
+                  <div class="bar"><span>{{ r.key }}</span><i [style.width.%]="r.value * 100"></i></div>
+                } @empty { <p class="muted">Ninguna</p> }
+              </div>
+            </div>
+            <h4>Intervalos melódicos más usados (semitonos)</h4>
+            <p class="chips">@for (i of t.top_intervals; track i[0]) { <span>{{ i[0] }} ×{{ i[1] }}</span> }</p>
+          </div>
+        }
+      } @else { <div class="card muted">Sube o elige una canción para ver su análisis.</div> }
+    </section>
+  </main>
+}
+
+@if (tab() === 'arranger') {
+  <main class="grid">
+    <aside class="card">
+      <h3>1. Tus ideas</h3>
+      <p class="muted">Cada idea es un trozo de la canción (un riff, un estribillo...). Toca "Agregar" para ponerla en la canción.</p>
+      <ul class="list">
+        @for (i of ideas(); track i.id) {
+          <li>
+            <span title="{{ i.key }} · {{ i.tempo }} BPM">{{ i.name }} <small class="muted">({{ i.bars }} comp.{{ i.full ? ', banda' : '' }})</small></span>
+            <button class="primary" (click)="addPart(i)" title="Agregar a la canción">+ Agregar</button>
+            <button (click)="openIdea(i)" title="Abrir para escucharla, ponerle batería o voz">Abrir</button>
+            <button class="x" (click)="deleteIdea(i)" title="Eliminar">x</button>
+          </li>
+        } @empty { <li class="muted">Todavía no guardaste ideas. Genéralas en el paso 2 o 3.</li> }
+      </ul>
+    </aside>
+    <section>
+      <div class="card">
+        <h2>2. Orden de la canción</h2>
+        @if (parts().length) {
+          <p class="muted">Se toca de arriba hacia abajo. Elige el nombre de cada parte, cuántas veces se repite y reordénalas con las flechas.</p>
+        }
+        @for (p of parts(); track $index; let k = $index) {
+          <div class="part">
+            <span class="num">{{ k + 1 }}</span>
+            <select [(ngModel)]="p.section" (change)="editPart()" title="Sección">
+              @if (!sectionNames.includes(p.section)) { <option [ngValue]="p.section">{{ p.section }}</option> }
+              @for (s of sectionNames; track s) { <option [ngValue]="s">{{ s }}</option> }
+            </select>
+            <span class="what">{{ ideaTitle(p.idea_id) }}<small class="muted"> · {{ partBars(p) }} comp.</small></span>
+            <span class="rep" title="Repeticiones">
+              <button (click)="changeRepeats(k, -1)" [disabled]="p.repeats <= 1">−</button>
+              <b>×{{ p.repeats }}</b>
+              <button (click)="changeRepeats(k, 1)" [disabled]="p.repeats >= 16">+</button>
+            </span>
+            <button (click)="movePart(k, -1)" [disabled]="k === 0" title="Subir">↑</button>
+            <button (click)="movePart(k, 1)" [disabled]="k === parts().length - 1" title="Bajar">↓</button>
+            <button class="x" (click)="removePart(k)" title="Quitar">x</button>
+          </div>
+        } @empty {
+          <p class="muted">Todavía no hay partes. Para empezar: en el paso 2 o 3 genera una idea, guárdala con un nombre, y vuelve aquí para sumarla con "+" eligiendo la sección (intro, verso, estribillo...).</p>
+          <button (click)="go('generate')">Ir a crear ideas</button>
+        }
+        @if (parts().length) {
+          <p class="muted">Total: {{ parts().length }} partes · {{ totalBars }} compases</p>
+          <h3>3. Armar y escuchar</h3>
+        }
+        <button class="primary" [disabled]="busy() || !parts().length" (click)="build()">Armar canción</button>
+      </div>
+      @if (built(); as b) {
+        <div class="card">
+          <h2>Resultado</h2>
+          <p class="muted">{{ b.tempo }} BPM · {{ b.structure }}</p>
+          <button class="primary" (click)="togglePlay(b)">{{ playing() ? 'Detener' : 'Escuchar' }}</button>
+          <button class="primary" (click)="exportGp(b)">Descargar .gp5</button>
+          <button class="primary" (click)="exportMidi(b)">Descargar .mid</button>
+          @if (b.sections) {
+            <p class="chips">@for (s of b.sections; track s.start) { <span>{{ s.name }} (comp. {{ s.start }}, {{ s.length }})</span> }</p>
+          }
+          <pre class="tab">{{ b.tab }}</pre>
+        </div>
+      }
+    </section>
+  </main>
+}
+
+@if (tab() === 'solos') {
+  <main class="grid">
+    <aside class="card">
+      <label>Base (canción con guitarra, bajo y batería)
+        <select [(ngModel)]="soloSong" (change)="soloBase.set(null); solo.set(null)">
+          <option value="">(elegir)</option>
+          @for (s of songs(); track s.id) { <option [value]="s.id">{{ s.artist || 'Sin artista' }} - {{ s.title || s.filename }}</option> }
+        </select>
+      </label>
+      <label>Pista armónica número (guitarra rítmica)
+        <input type="number" min="1" [(ngModel)]="soloTrack" />
+      </label>
+      <label>Lectura del modo
+        <select [(ngModel)]="soloMode">
+          <option [ngValue]="0">La más probable</option>
+          <option [ngValue]="1">Segunda opción</option>
+          <option [ngValue]="2">Tercera opción</option>
+        </select>
+      </label>
+      <label>Estilo del solo
+        <select [(ngModel)]="soloStyle">
+          <option value="metal">Metal melódico</option>
+          <option value="neoclassical">Neoclásico (arpegios, menor armónica)</option>
+          <option value="blues">Blues rock (bends, pentatónica)</option>
+          <option value="melodic">Melódico lento y cantado</option>
+        </select>
+      </label>
+      <label>Dificultad
+        <select [(ngModel)]="soloDiff">
+          <option value="easy">Fácil (posición corta)</option>
+          <option value="medium">Media</option>
+          <option value="hard">Difícil</option>
+        </select>
+      </label>
+      <p>Compases del solo: <input type="number" min="1" [(ngModel)]="soloFrom" style="width:4em" />
+        a <input type="number" min="1" [(ngModel)]="soloTo" style="width:4em" /> (máx. 64)</p>
+      <label>Tempo (BPM, vacío = el de la base)
+        <input type="number" min="60" max="320" [(ngModel)]="soloTempo" />
+      </label>
+      <label>Candidatos (se elige el mejor)
+        <input type="number" min="1" max="30" [(ngModel)]="soloCands" />
+      </label>
+      <label><input type="checkbox" [(ngModel)]="soloBacking" /> Incluir la base (guitarras, bajo y batería) para escuchar y exportar</label>
+      <button [disabled]="busy() || !soloSong" (click)="analyzeBase()">Analizar base</button>
+      <button class="primary" [disabled]="busy() || !soloSong" (click)="generateSolo()">Crear idea de solo</button>
+    </aside>
+    <section>
+      @if (soloBase(); as b) {
+        <div class="card">
+          <h2>Base</h2>
+          <p>Tonalidad: <b>{{ b.mode.root_name }} {{ b.mode.label }}</b> (ajuste {{ pct(b.mode.coverage) }}%) · {{ b.bars }} compases · {{ b.tempo }} BPM</p>
+          <p class="muted">Pistas:
+            @for (t of b.tracks; track t.index) { <span>{{ t.index + 1 }}. {{ t.name }} ({{ t.kind }}) </span> }
+            · Batería: {{ b.has_drums ? 'incluida' : 'no hay (vuelve a subir el archivo para incluirla)' }}</p>
+          <h4>Acordes y escala sugerida (compases {{ soloFrom }} a {{ soloTo }})</h4>
+          @for (e of b.explanations; track e.from) {
+            <p><b>Comp. {{ e.from }}{{ e.to > e.from ? '–' + e.to : '' }}</b> {{ e.chord }} → <b>{{ e.scale }}</b><br /><span class="muted">{{ e.why }}</span></p>
+          }
+        </div>
+      }
+      @if (solo(); as r) {
+        <div class="card">
+          <h2 id="result-top">Idea de solo</h2>
+          <p class="muted">{{ r.structure }} · {{ r.tempo }} BPM</p>
+          @if (r.backing?.length) { <p class="muted">Con base: {{ r.backing!.join(', ') }}</p> }
+          <ng-container *ngTemplateOutlet="actions; context: { r: r, listen: 'Escuchar con la base' }" />
+          <button (click)="generateSolo()">Generar otra variante</button>
+          @if (r.thrashness; as t) {
+            <h4>{{ t.label }}: {{ t.score }}/100</h4>
+            @for (d of t.details; track d.name) {
+              <div class="bar" [title]="d.hint"><span>{{ d.name }} {{ d.score }}/{{ d.max }}</span><i [style.width.%]="d.score / d.max * 100"></i></div>
+            }
+            <p class="muted">Pasa el mouse sobre una barra para ver el detalle.</p>
+          }
+          <ng-container *ngTemplateOutlet="accomp; context: { which: 'solo', r: r }" />
+          <h4>Por qué esta escala en cada tramo</h4>
+          @for (e of r.explanations ?? []; track e.from) {
+            <p><b>Comp. {{ e.from }}{{ e.to > e.from ? '–' + e.to : '' }}</b> {{ e.chord }} → <b>{{ e.scale }}</b><br /><span class="muted">{{ e.why }}</span></p>
+          }
+          <pre class="tab">{{ r.tab }}</pre>
+          <p class="muted">x muerta · / slide · h legato · b bend · ~ vibrato · * armónico. Puedes silenciar la batería u otras pistas desde Guitar Pro.</p>
+        </div>
+      } @else if (!soloBase()) { <div class="card muted">Elige una canción base, analízala y crea un solo.</div> }
+    </section>
+  </main>
+}
+
+@if (tab() === 'theory') {
+  <main class="theory">
+    <div class="card t-hero">
+      <h2>Teoría musical</h2>
+      <p class="muted">Elige una escala, mírala en el mástil, escúchala y descubre qué la hace única. Abajo están las lecciones cortas.</p>
+    </div>
+
+    <section class="card explorer" aria-label="Explorador de escalas">
+      <h3>Explorador de escalas</h3>
+      <div class="ctl">
+        <label>Nota raíz <select [(ngModel)]="expRoot" (change)="explore()">@for (n of notes; track n) { <option>{{ n }}</option> }</select></label>
+        <label>Escala <select [(ngModel)]="expScale" (change)="explore()">@for (s of scaleList(); track s.id) { <option [value]="s.id">{{ s.label }}</option> }</select></label>
+        <label>Mostrar
+          <select [(ngModel)]="boardShow" (change)="buildBoard()">
+            <option value="degrees">Grados (1, b2, 3...)</option>
+            <option value="notes">Notas (E, F, G...)</option>
+          </select>
+        </label>
+        <label>Zona del mástil
+          <select [(ngModel)]="boardZone" (change)="buildBoard()">@for (z of zones; track z[0]) { <option [value]="z[0]">{{ z[1] }}</option> }</select>
+        </label>
+      </div>
+
+      @if (scaleInfo(); as s) {
+        <div class="sheet">
+          <div class="sheet-head">
+            <h4>{{ s.root }} {{ s.label }}</h4>
+            @if (s.mood) { <span class="mood">{{ s.mood }}</span> }
+          </div>
+          @if (s.brightness) {
+            <div class="bright" title="Qué tan brillante u oscura suena">
+              <small>Oscura</small>
+              <span class="meter"><i [style.left.%]="(s.brightness - 1) / 6 * 100"></i></span>
+              <small>Brillante</small>
+            </div>
+          }
+          <div class="degs">
+            @for (n of s.notes; track $index) {
+              <span class="deg" [class.root]="$index === 0" [class.char]="s.characteristic?.includes(s.degrees[$index])">
+                <b>{{ s.degrees[$index] }}</b><small>{{ n }}</small>
+              </span>
+              <span class="step-sep" [title]="s.steps[$index] === 'S' ? 'semitono' : s.steps[$index] === 'T' ? 'tono' : 'tono y medio'">{{ s.steps[$index] }}</span>
+            }
+          </div>
+          <p class="muted tiny">T = tono (2 trastes) · S = semitono (1 traste) · T+S = tono y medio (3 trastes)</p>
+          @if (s.key) {
+            <div class="callout key">
+              <b>{{ s.characteristic?.length ? 'Lo característico' : 'Lo importante' }}</b>
+              @if (s.characteristic?.length) { <span class="tag">grado {{ s.characteristic!.join(' y ') }}</span> }
+              <p>{{ s.key }}</p>
+            </div>
+          }
+          <div class="facts">
+            @if (s.compare) { <p><b>Comparada con otras:</b> {{ s.compare }}</p> }
+            @if (s.use) { <p><b>Dónde se usa:</b> {{ s.use }}</p> }
+            @if (s.tip) { <p class="tipline"><b>Para practicar:</b> {{ s.tip }}</p> }
+          </div>
+        </div>
+
+        @if (board(); as b) {
+          <div class="board-wrap">
+            <svg class="board" [attr.viewBox]="'0 0 ' + b.w + ' ' + b.h" role="img" aria-label="Mástil de guitarra con las notas de la escala">
+              <defs>
+                <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#4b3223" /><stop offset="1" stop-color="#2c1b12" />
+                </linearGradient>
+              </defs>
+              <rect [attr.x]="b.nutX" y="10" [attr.width]="b.w - 20 - b.nutX" [attr.height]="b.strings[5].y - 10 + 16" rx="6" fill="url(#wood)" />
+              @if (b.zone; as z) {
+                <rect [attr.x]="z.x" y="10" [attr.width]="z.w" [attr.height]="b.strings[5].y - 10 + 16" fill="rgba(255,106,61,.14)" stroke="rgba(255,106,61,.5)" />
+              }
+              @for (d of b.dots; track $index) { <circle [attr.cx]="d.x" [attr.cy]="d.y" r="7" fill="rgba(255,255,255,.12)" /> }
+              @for (f of b.frets; track f.n) {
+                <line [attr.x1]="f.x" [attr.x2]="f.x" y1="10" [attr.y2]="b.strings[5].y + 16" stroke="#b7bac4" stroke-width="2" />
+                @if ([3, 5, 7, 9, 12, 15].includes(f.n)) { <text [attr.x]="f.mx" [attr.y]="b.strings[5].y + 38" class="fnum">{{ f.n }}</text> }
+              }
+              <rect [attr.x]="b.nutX - 5" y="8" width="7" [attr.height]="b.strings[5].y - 8 + 18" fill="#ebe5d2" rx="2" />
+              @for (st of b.strings; track st.name) {
+                <line [attr.x1]="b.nutX - 30" [attr.x2]="b.w - 20" [attr.y1]="st.y" [attr.y2]="st.y" stroke="#d5d7de" [attr.stroke-width]="st.w" opacity=".85" />
+                <text x="12" [attr.y]="st.y + 4" class="sname">{{ st.name }}</text>
+              }
+              @for (n of b.notes; track $index) {
+                <g [attr.class]="'bn ' + n.kind + (n.dim ? ' dim' : '')" (click)="playNote(n)">
+                  <circle [attr.cx]="n.x" [attr.cy]="n.y" r="12" />
+                  <text [attr.x]="n.x" [attr.y]="n.y + 4" text-anchor="middle">{{ n.label }}</text>
+                </g>
+              }
+            </svg>
+          </div>
+          <p class="legend2">
+            <span><i class="lg root"></i>Tónica</span>
+            @if (s.characteristic?.length) { <span><i class="lg char"></i>Grado característico</span> }
+            <span><i class="lg scale"></i>Otras notas de la escala</span>
+            <span class="muted">Toca una nota del mástil para escucharla.</span>
+          </p>
+        }
+        <p class="actions">
+          <button class="primary" (click)="playScale()">Escuchar la escala</button>
+          <button (click)="openTheory(scaleLesson())">Ver la lección</button>
+          <button (click)="useScaleInIdeas()">Crear un riff con esta escala</button>
+        </p>
+      }
+    </section>
+
+    <h3 class="sec-title">Lecciones</h3>
+    <p class="muted">{{ readLessons().length }} de {{ lessons().length }} leídas</p>
+    <div class="prog"><i [style.width.%]="lessons().length ? readLessons().length / lessons().length * 100 : 0"></i></div>
+    <div class="grid">
+      <aside class="card">
+        @for (c of categories; track c) {
+          <h3>{{ c }}</h3>
+          <ul class="list">
+            @for (l of inCategory(c); track l.id) {
+              <li [class.sel]="lesson()?.id === l.id" (click)="lesson.set(l)">
+                <span>{{ l.title }}</span>
+                @if (isRead(l.id)) { <span class="ok-mark" title="Leída">&#10003;</span> }
+              </li>
+            }
+          </ul>
+        }
+      </aside>
+      <section>
+        @if (lesson(); as l) {
+          <div class="card lesson">
+            <span class="cat">{{ l.category }}</span>
+            <h2>{{ l.title }}</h2>
+            <p class="lead">{{ l.summary }}</p>
+            @for (p of l.body; track $index) { <p>{{ p }}</p> }
+            <div class="callout ex"><b>Ejemplo</b><p>{{ l.example }}</p></div>
+            <div class="callout tip"><b>Tip</b><p>{{ l.tip }}</p></div>
+            <p class="nav2">
+              <button (click)="lessonStep(-1)" [disabled]="lessonIndex <= 0">&larr; Anterior</button>
+              <button (click)="toggleRead(l.id)">{{ isRead(l.id) ? 'Marcar como no leída' : 'Marcar como leída' }}</button>
+              <button class="primary" (click)="toggleRead(l.id, true); lessonStep(1)" [disabled]="lessonIndex >= lessons().length - 1">Siguiente &rarr;</button>
+            </p>
+          </div>
+        }
+      </section>
+    </div>
+  </main>
+}
+
+@if (tab() === 'generate') {
+  <main class="grid">
+    <aside class="card side">
+      <h3>1. ¿Qué quieres crear?</h3>
+      <label>Tipo de creación
+        <select [(ngModel)]="mode">
+          <option value="ideas">Ideas desde mis referencias</option>
+          <option value="thrash">Riff por estilo (desde cero)</option>
+          <option value="chords">Riffs sobre mis acordes</option>
+          <option value="solo">Solo sobre una base</option>
+          <option value="full">Canción completa</option>
+          <option value="template">Copiar modo y armonía de una canción</option>
+        </select>
+      </label>
+      <p class="muted">{{ modeHelp[mode] }}</p>
+      <h3>2. Configurar</h3>
+      @if (mode === 'full') {
+        <label>Estilo
+          <select [(ngModel)]="fullStyle">
+            <option value="thrash">Thrash metal (reglas del estilo)</option>
+            <option value="reference">Según mis referencias</option>
+          </select>
+        </label>
+      }
+      @if (mode === 'thrash' || mode === 'chords' || (mode === 'full' && fullStyle === 'thrash')) {
+        <label>Estilo a puntuar y elegir
+          <select [(ngModel)]="quality">
+            @for (s of styleList; track s.id) { <option [value]="s.id">{{ s.label }}</option> }
+          </select>
+        </label>
+      }
+      @if (mode === 'ideas' || (mode === 'full' && fullStyle === 'reference')) {
+        <h3>Canciones de referencia</h3>
+        <ul class="list">
+          @for (s of songs(); track s.id) {
+            <li><label>
+              <input type="checkbox" [checked]="chosen().has(s.id)" (change)="toggle(s.id, $any($event.target).checked)" />
+              {{ s.artist || 'Sin artista' }} - {{ s.title || s.filename }}
+            </label></li>
+          } @empty { <li class="muted">Sube canciones en la Biblioteca</li> }
+        </ul>
+      }
+      @if (mode === 'template') {
+        <label>Canción analizada
+          <select [(ngModel)]="baseSong">
+            <option value="">(elegir)</option>
+            @for (s of songs(); track s.id) { <option [value]="s.id">{{ s.artist || 'Sin artista' }} - {{ s.title || s.filename }}</option> }
+          </select>
+        </label>
+        <label>Pista número <input type="number" min="1" [(ngModel)]="baseTrack" /></label>
+        <label>Lectura del modo
+          <select [(ngModel)]="tplMode">
+            <option [ngValue]="0">La más probable</option>
+            <option [ngValue]="1">Segunda opción</option>
+            <option [ngValue]="2">Tercera opción</option>
+          </select>
+        </label>
+        <label>Tempo (BPM, vacío = el de la canción)
+          <input type="number" min="60" max="320" [(ngModel)]="tempo" />
+        </label>
+        <p class="muted">Usa el modo detectado y la raíz del bajo de cada compás; el ritmo y las notas son nuevos.</p>
+      } @else {
+      @if (mode === 'solo' || mode === 'chords') {
+        <label>{{ mode === 'chords' ? 'Acordes (separados por espacio; ej. Em C D B5)' : 'Base: progresión de acordes (1 compás cada uno)' }}
+          <input type="text" [(ngModel)]="progression" [disabled]="mode === 'solo' && !!baseSong" placeholder="Em C D B" />
+        </label>
+        @if (mode === 'chords') {
+          <label>Compases por acorde <input type="number" min="1" max="4" [(ngModel)]="chordBars" /></label>
+        }
+        @if (mode === 'solo') {
+        <label>...o tomar la base de una canción
+          <select [(ngModel)]="baseSong">
+            <option value="">(usar progresión escrita)</option>
+            @for (s of songs(); track s.id) { <option [value]="s.id">{{ s.artist || 'Sin artista' }} - {{ s.title || s.filename }}</option> }
+          </select>
+        </label>
+        @if (baseSong) {
+          <label>Pista número <input type="number" min="1" [(ngModel)]="baseTrack" /></label>
+        }
+        }
+        <label>Repeticiones de la base <input type="number" min="1" max="8" [(ngModel)]="repeats" /></label>
+        @if (mode === 'solo') {
+        <label>Nota raíz
+          <select [(ngModel)]="soloRoot">
+            <option value="">Automática</option>
+            @for (n of notes; track n) { <option>{{ n }}</option> }
+          </select>
+        </label>
+        }
+      } @else {
+        <label>Nota raíz
+          <select [(ngModel)]="root">@for (n of notes; track n) { <option>{{ n }}</option> }</select>
+        </label>
+      }
+      <label>Escala
+        <select [(ngModel)]="scale">
+          @for (s of scales; track s) {
+            <option [value]="s">{{ s || (mode === 'ideas' || fullStyle === 'reference' && mode === 'full' ? 'Como las referencias' : mode === 'solo' || mode === 'chords' ? 'Automática' : 'phrygian') }}</option>
+          }
+        </select>
+      </label>
+      @if (mode !== 'solo' && mode !== 'chords') {
+        <label>Compases por riff
+          <input type="number" min="1" max="8" [(ngModel)]="bars" />
+        </label>
+      }
+      @if (mode === 'ideas') {
+        <label>Variación respecto a las referencias
+          <select [(ngModel)]="variety">
+            <option [ngValue]="null">Automática</option>
+            <option [ngValue]="0.1">Poca: muy parecida a las referencias</option>
+            <option [ngValue]="0.4">Media</option>
+            <option [ngValue]="0.8">Mucha: más notas nuevas de la escala</option>
+          </select>
+        </label>
+      }
+      <details class="adv">
+        <summary>Opciones avanzadas</summary>
+      @if (mode !== 'ideas') {
+        <label>Tempo (BPM, vacío = automático)
+          <input type="number" min="60" max="320" [(ngModel)]="tempo" />
+        </label>
+      }
+      @if (mode === 'thrash' || mode === 'full' || mode === 'chords') {
+        <label>Candidatas (más = mejor resultado, más lento)
+          <input type="number" min="1" max="30" [(ngModel)]="candidates" />
+        </label>
+      }
+      </details>
+      }
+      <div class="gen-bar">
+        @if (missing) { <p class="muted">{{ missing }}</p> }
+        <button class="primary big" [disabled]="busy() || !!missing" (click)="generate()">{{ busy() ? 'Generando...' : 'Generar' }}</button>
+      </div>
+    </aside>
+    <section>
+      @if (result(); as r) {
+        <div class="card">
+          <h2 id="result-top">Nueva idea</h2>
+          <p class="muted">{{ r.key }} · {{ r.tempo }} BPM · Estructura {{ r.structure }}</p>
+          <ng-container *ngTemplateOutlet="actions; context: { r: r, listen: 'Escuchar' }" />
+          @if (r.thrashness; as t) {
+            <h4>{{ t.label }}: {{ t.score }}/100</h4>
+            @for (d of t.details; track d.name) {
+              <div class="bar" [title]="d.hint"><span>{{ d.name }} {{ d.score }}/{{ d.max }}</span><i [style.width.%]="d.score / d.max * 100"></i></div>
+            }
+            <p class="muted">Pasa el mouse sobre una barra para ver el detalle.</p>
+          }
+          <ng-container *ngTemplateOutlet="accomp; context: { which: 'result', r: r }" />
+          @if (r.sections) {
+            <p class="chips">
+              @for (s of r.sections; track s.start) { <span>{{ s.name }} (comp. {{ s.start }}, {{ s.length }}{{ s.time && s.time !== '4/4' ? ', ' + s.time : '' }}{{ s.tempo ? ', ' + s.tempo + ' BPM' : '' }})</span> }
+            </p>
+          }
+          <h4>Compases ({{ r.key }})</h4>
+          <details class="adv">
+          <summary>Editar o variar la idea (avanzado)</summary>
+          <p class="chips">
+            @for (m of r.measures; track $index) {
+              <span [title]="m.degrees.join(' ')" [style.outline]="inSel($index + 1) ? '2px solid #e0a030' : ''"
+                [style.cursor]="'pointer'" (click)="pickBar($index + 1)">
+                {{ $index + 1 }} [{{ m.label }}]: {{ m.degrees.join(' ') }}
+                @if (m.characteristic.length) { <b> ★ {{ m.characteristic.join(', ') }}</b> }
+              </span>
+            }
+          </p>
+          <p class="muted">★ = grado característico de la escala.
+            @if (r.scale_bars.length) { Aparece en los compases {{ r.scale_bars.join(', ') }}. }
+            @else { Esta escala no tiene un grado distintivo definido o no aparece. }</p>
+          <p class="muted">Toca un compás para elegirlo; toca otro posterior para marcar un rango.</p>
+          <p>
+            Selección: compases <input type="number" min="1" [max]="r.measures.length" [(ngModel)]="selFrom" style="width:4em" />
+            a <input type="number" min="1" [max]="r.measures.length" [(ngModel)]="selTo" style="width:4em" />
+          </p>
+          <p>
+            <button class="primary" [disabled]="!ideaName.trim()" (click)="saveSelection()" title="Usa el nombre de arriba">Guardar selección como idea</button>
+            <button class="primary" (click)="continueFromSelection()">Conservar selección y generar</button>
+            <input type="number" min="1" max="16" [(ngModel)]="newBars" style="width:4em" /> compases nuevos
+          </p>
+          <p>
+            <button (click)="selFrom = 1; selTo = r.measures.length">Toda la idea</button>
+            Variación de la selección:
+            <select [(ngModel)]="varKind">
+              <option value="transpose">Transponer</option>
+              <option value="invert">Invertir</option>
+              <option value="rhythm">Cambiar ritmo</option>
+              <option value="augment">Aumentar (el doble de lento)</option>
+              <option value="diminish">Disminuir (el doble de rápido)</option>
+              <option value="modulate">Modular a otro modo</option>
+            </select>
+            @if (varKind === 'transpose') { <input type="number" min="-12" max="12" [(ngModel)]="varAmount" style="width:4em" /> semitonos }
+            @if (varKind === 'modulate') {
+              <select [(ngModel)]="varTarget">@for (s of scaleOptions; track s.id) { <option [value]="s.id">{{ s.label }}</option> }</select>
+            }
+            <button class="primary" (click)="makeVariation()">Aplicar</button>
+          </p>
+          </details>
+          <pre class="tab">{{ r.tab }}</pre>
+          <p class="muted">x muerta · / slide · h legato · b bend · ~ vibrato · * armónico · = tremolo picking</p>
+        </div>
+      } @else { <div class="card muted">Configura a la izquierda y toca "Generar". Cuando termine, aquí aparecerán las opciones para escucharla, guardarla y descargarla.</div> }
+    </section>
+  </main>
+}
