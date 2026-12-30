@@ -23,6 +23,10 @@ THRASH_RHYTHMS = [
     [720, 240] * 4,                             # corchea con puntillo + semicorchea
     [240] * 4 + [-960] + [480] * 4,             # stop-start (negativo = silencio)
     [480] * 3 + [-480] + [480] * 3 + [-480],    # golpes con silencios
+    [720, 240, 480, 480, 240, 240, 480, 480, 480],
+    [240, 240, 480, 720, 240, 480, 720, 240, 480],
+    [480, 480, 240, 240, 480, 960, 480, 480],
+    [960, 240, 240, 480, 960, 480, 480],
 ]
 SOLO_RHYTHMS = [
     [480] * 8,
@@ -54,6 +58,7 @@ HEAVY_RHYTHMS = [
 NEO_RHYTHMS = [[240] * 16, [240] * 16, [480] * 8, [240] * 8 + [480] * 4]
 STYLE_RHYTHMS = {"thrash": THRASH_RHYTHMS, "death": DEATH_RHYTHMS, "heavy": HEAVY_RHYTHMS,
                  "neoclassical": NEO_RHYTHMS}
+MOVES = {"thrash": 0.5, "death": 0.4, "heavy": 0.5, "neoclassical": 0.0}  # prob. de que un compás cambie de raíz
 STEPS, STEP_WEIGHTS = [-3, -2, -1, 0, 1, 2, 3], [1, 2, 5, 1, 5, 2, 1]  # pasos en grados de la escala
 BASES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
@@ -84,15 +89,25 @@ def _accent_weights(scale):
 
 
 def _thrash_bar(rhythm, root_pitch, tuning, weights, accent=(0.12, 0.55), dead=0.08, palm=1.0,
-                chord=0.5, long_tech="tremolo"):
-    ivs, ws = zip(*weights.items())
+                chord=0.5, long_tech="tremolo", power=0.3, walk=0.2):
+    ivs, ws = zip(*{**weights, 12: 1}.items())  # el 12 (octava) rompe la monotonía de la cuerda al aire
+    mode = random.choices(["chug", "power", "walk"], [max(0.05, 1 - power - walk), power, walk])[0]
+    walk_ivs = sorted({0, *weights})
+    half, wpos, wdir = len(rhythm) // 2, 0, 1
     beats = []
     for i, ticks in enumerate(rhythm):
         if ticks < 0:
             beats.append({"rest": True, "ticks": -ticks, "notes": []})
             continue
-        accent_hit = i > 0 and random.random() < (accent[1] if i >= len(rhythm) - 2 else accent[0])
-        pitch = root_pitch + (random.choices(ivs, ws)[0] if accent_hit else 0)
+        walking = mode == "walk" and i >= half  # la segunda mitad camina por la escala
+        accent_hit = walking or (i > 0 and random.random() < (accent[1] if i >= len(rhythm) - 2 else accent[0]))
+        if walking:
+            wpos = max(0, min(len(walk_ivs) - 1, wpos + wdir))
+            if wpos in (0, len(walk_ivs) - 1) or random.random() < 0.25:
+                wdir = -wdir
+            pitch = root_pitch + walk_ivs[wpos]
+        else:
+            pitch = root_pitch + (random.choices(ivs, ws)[0] if accent_hit else 0)
         s, f = _to_fret(pitch, tuning)
         tech = ["palm_mute"] if not accent_hit and random.random() < palm else []
         if not accent_hit and i > 0 and random.random() < dead:
@@ -100,8 +115,8 @@ def _thrash_bar(rhythm, root_pitch, tuning, weights, accent=(0.12, 0.55), dead=0
         if accent_hit and ticks >= 960 and random.random() < 0.5:
             tech.append(long_tech)
         notes = [{"string": s, "fret": f, "pitch": pitch, "tech": tech}]
-        if accent_hit and s > 1 and random.random() < chord:  # power chord
-            f2 = pitch + 7 - tuning[s - 2]
+        if (mode == "power" and "dead" not in tech or accent_hit and random.random() < chord) and s > 1:
+            f2 = pitch + 7 - tuning[s - 2]  # quinta
             if 0 <= f2 <= MAX_FRET:
                 notes.append({"string": s - 1, "fret": f2, "pitch": pitch + 7, "tech": []})
         beats.append({"rest": False, "ticks": ticks, "notes": notes})
@@ -176,18 +191,21 @@ def bar_maker(style, scale):
     """Función (ritmo, raíz, cuerdas, pesos) -> beats para el estilo."""
     if style == "neoclassical":
         return lambda rhythm, root, tuning, weights: _neo_bar(rhythm, root, tuning, scale)
-    kw = {"death": dict(accent=(0.25, 0.65), dead=0.15, chord=0.15),
-          "heavy": dict(accent=(0.35, 0.7), dead=0.0, palm=0.4, chord=0.7, long_tech="vibrato")}.get(style, {})
+    kw = {"death": dict(accent=(0.25, 0.65), dead=0.15, chord=0.3, power=0.15, walk=0.15),
+          "heavy": dict(accent=(0.35, 0.7), dead=0.0, palm=0.4, chord=0.7, long_tech="vibrato",
+                        power=0.4, walk=0.3)}.get(style, {})
     return lambda rhythm, root, tuning, weights: _thrash_bar(rhythm, root, tuning, weights, **kw)
 
 
 def make_thrash_riff(bars_per_riff, root_pitch, tuning, weights, rhythms=THRASH_RHYTHMS, bar=_thrash_bar,
-                     harmonic=0.3):
+                     harmonic=0.3, moves=0.0):
     rhythm, bars = random.choice(rhythms), []
+    steps = [iv for iv in weights if iv in (1, 3, 5, 7, 8, 10)]  # grados a los que puede moverse la raíz
     for k in range(bars_per_riff):
         if k and random.random() < 0.3:
             rhythm = random.choice(rhythms)
-        bars.append(bar(rhythm, root_pitch, tuning, weights))
+        shift = random.choice(steps) if k and steps and random.random() < moves else 0
+        bars.append(bar(rhythm, root_pitch + shift, tuning, weights))
     accents = [b["notes"][0] for b in bars[-1] if not b["rest"] and "palm_mute" not in b["notes"][0]["tech"]]
     if accents and random.random() < harmonic:
         accents[-1]["tech"].append("harmonic")  # pinch harmonic al cerrar el riff
@@ -214,7 +232,7 @@ def generate_thrash(root_name="E", scale="phrygian", bars_per_riff=4, tempo=None
     for lab in structure:
         if lab not in riffs:
             riffs[lab] = make_thrash_riff(bars_per_riff, root_pitch, tuning, weights, rhythms, bar,
-                                          0.0 if style == "neoclassical" else 0.3)
+                                          0.0 if style == "neoclassical" else 0.3, MOVES[style])
         for beats in riffs[lab]:
             measures.append({"label": lab, "beats": beats, **_bar_degrees(beats, root_pitch, scale)})
     tempo = tempo or random.randint(*STYLES[style]["tempo"])

@@ -4,8 +4,8 @@ import random
 from .analyzer import NOTE_NAMES, SCALES
 from .generator import MAX_FRET, Profile, _bar_degrees, _gen_riff, _to_fret, render_tab, riff_to_bars
 from .rhythm_section import BASS_TUNING, bass_bars, drum_bar
-from .styles import (STANDARD, STYLE_RHYTHMS, THRASH_RHYTHMS, _check, bar_maker, chug_bar, generate_solo,
-                     make_thrash_riff, style_weights)
+from .styles import (MOVES, STANDARD, STYLE_RHYTHMS, THRASH_RHYTHMS, _check, bar_maker, chug_bar,
+                     generate_solo, make_thrash_riff, style_weights)
 from .thrashness import STYLES
 
 BAR = 3840
@@ -144,7 +144,7 @@ def generate_full_song(style="thrash", root_name="E", scale=None, riff_bars=4, t
             rhythms = [THRASH_RHYTHMS[1], THRASH_RHYTHMS[2], THRASH_RHYTHMS[0]]
         else:
             rhythms = THRASH_RHYTHMS
-        return make_thrash_riff(n, root_pitch, tuning, weights, rhythms, bar, harmonic)
+        return make_thrash_riff(n, root_pitch, tuning, weights, rhythms, bar, harmonic, MOVES[quality])
 
     riffs = {}
 
